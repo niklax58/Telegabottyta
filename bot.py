@@ -4,8 +4,7 @@ import logging
 import asyncio
 import threading
 import random
-import time
-from datetime import datetime, timedelta
+from datetime import datetime
 
 import httpx
 from flask import Flask
@@ -18,10 +17,8 @@ from aiogram.types import (
 
 # ====================== НАСТРОЙКИ ======================
 BOT_TOKEN = os.getenv("BOT_TOKEN", "ВСТАВЬ_СЮДА_ТОКЕН")
-GROQ_API_KEY = os.getenv("GROQ_API_KEY", "")  # бесплатный ключ с console.groq.com
 SUPPORT_USERNAME = "doxerrrs"
 BOT_NAME = "МЫШЕЛОВКА УГАРА"
-ADMIN_ID = int(os.getenv("ADMIN_ID", "0"))  # твой telegram id для админки
 
 DATA_FILE = "data.json"
 
@@ -78,15 +75,12 @@ def get_user(user_id: int, username: str = "", first_name: str = ""):
             "achievements": [],
             "notes": [],
             "todo": [],
-            "reminders": []
         }
         save_data()
     return data["users"][uid]
 
-# Хранилища активных игр/таймеров
-games = {}       # user_id -> {"number", "attempts", "active"}
-rps_scores = {}  # user_id -> {"win","lose","draw"}
-reminders = {}   # user_id -> list of tasks (в памяти на сессию)
+games = {}
+rps_scores = {}
 
 # ====================== КЛАВИАТУРЫ =====================
 def support_keyboard():
@@ -173,10 +167,6 @@ def info_text():
         f"• /todo текст — список дел ✅\n"
         f"• /todos — список дел\n"
         f"• /pomodoro — таймер Помодоро 🍅\n\n"
-        f"<b>Развлечения:</b>\n"
-        f"• /draw текст — ИИ-картинка 🎨\n"
-        f"• /ai текст — вопрос ИИ 🤖\n"
-        f"• /poll вопрос | вар1 | вар2 — опрос 📊\n\n"
         f"Выбирай действие кнопкой ниже 👇"
     )
 
@@ -201,7 +191,6 @@ async def hello_handler(message: Message):
 @dp.message(Command("start"))
 async def start_handler(message: Message):
     get_user(message.from_user.id, message.from_user.username, message.from_user.first_name)
-    # обработка реферальной ссылки
     parts = message.text.split()
     if len(parts) > 1 and parts[1].startswith("ref_"):
         ref_id = parts[1].replace("ref_", "")
@@ -712,115 +701,6 @@ async def pomodoro_handler(message: Message):
         except Exception:
             pass
     asyncio.create_task(timer())
-
-# ---------- ИИ-КАРТИНКА ----------
-@dp.message(Command("draw"))
-async def draw_handler(message: Message):
-    args = message.text.split(maxsplit=1)
-    if len(args) < 2:
-        await message.answer("Напиши: <code>/draw кот в космосе</code>", parse_mode="HTML")
-        return
-    prompt = args[1].strip()
-    url = f"https://image.pollinations.ai/prompt/{httpx.URL(prompt).raw_path.decode()}?width=768&height=768&nologo=true"
-    await message.answer("🎨 Рисую...")
-    try:
-        async with httpx.AsyncClient(timeout=60) as client:
-            r = await client.get(url)
-            if r.status_code == 200:
-                await message.answer_photo(r.content, caption=f"🎨 {prompt}")
-            else:
-                await message.answer("Не удалось нарисовать 😕")
-    except Exception as e:
-        logging.warning(e)
-        await message.answer("Не удалось нарисовать 😕")
-
-# ---------- AI-ЧАТ ----------
-@dp.message(Command("ai"))
-async def ai_handler(message: Message):
-    if not GROQ_API_KEY:
-        await message.answer("🤖 AI-чат не настроен. Добавь переменную GROQ_API_KEY на Render (бесплатный ключ: console.groq.com)")
-        return
-    args = message.text.split(maxsplit=1)
-    if len(args) < 2:
-        await message.answer("Напиши: <code>/ai расскажи анекдот</code>", parse_mode="HTML")
-        return
-    prompt = args[1].strip()
-    await message.answer("🤔 Думаю...")
-    try:
-        async with httpx.AsyncClient(timeout=30) as client:
-            r = await client.post(
-                "https://api.groq.com/openai/v1/chat/completions",
-                headers={"Authorization": f"Bearer {GROQ_API_KEY}"},
-                json={
-                    "model": "llama-3.1-8b-instant",
-                    "messages": [
-                        {"role": "system", "content": "Ты дружелюбный помощник в Telegram-боте. Отвечай кратко, по-русски."},
-                        {"role": "user", "content": prompt}
-                    ],
-                    "max_tokens": 512
-                }
-            )
-            answer = r.json()["choices"][0]["message"]["content"]
-            await message.answer(f"🤖 {answer}")
-    except Exception as e:
-        logging.warning(e)
-        await message.answer("Не удалось получить ответ от AI 😕")
-
-# ---------- ОПРОС ----------
-@dp.message(Command("poll"))
-async def poll_handler(message: Message):
-    parts = [p.strip() for p in message.text[len("/poll"):].strip().split("|")]
-    if len(parts) < 3:
-        await message.answer("Формат: <code>/poll Вопрос | Вариант1 | Вариант2 | ...</code>", parse_mode="HTML")
-        return
-    question = parts[0]
-    options = parts[1:]
-    # В Telegram Bot API нативный опрос — через send_poll, но aiogram требует 2–10 вариантов.
-    try:
-        await bot.send_poll(
-            chat_id=message.chat.id,
-            question=question,
-            options=options[:10],
-            is_anonymous=False
-        )
-    except Exception as e:
-        logging.warning(e)
-        await message.answer("Не удалось создать опрос 😕")
-
-# ---------- АДМИН ----------
-@dp.message(Command("admin"))
-async def admin_handler(message: Message):
-    if ADMIN_ID == 0 or message.from_user.id != ADMIN_ID: 8626245869
-        return
-    total_users = len(data["users"])
-    total_coins = sum(u.get("coins", 0) for u in data["users"].values())
-    await message.answer(
-        f"🛠 <b>Админ-панель</b>\n\n"
-        f"👥 Пользователей: <b>{total_users}</b>\n"
-        f"💰 Всего монет: <b>{total_coins}</b>\n\n"
-        f"Команды:\n"
-        f"• <code>/broadcast текст</code> — рассылка всем",
-        parse_mode="HTML"
-    )
-
-@dp.message(Command("broadcast"))
-async def broadcast_handler(message: Message):
-    if ADMIN_ID == 0 or message.from_user.id != ADMIN_ID:
-        return
-    args = message.text.split(maxsplit=1)
-    if len(args) < 2:
-        await message.answer("Напиши: <code>/broadcast текст</code>", parse_mode="HTML")
-        return
-    text = args[1]
-    ok = 0; fail = 0
-    for uid in list(data["users"].keys()):
-        try:
-            await bot.send_message(int(uid), f"📢 <b>Сообщение от админа:</b>\n\n{text}", parse_mode="HTML")
-            ok += 1
-        except Exception:
-            fail += 1
-        await asyncio.sleep(0.05)
-    await message.answer(f"✅ Отправлено: {ok}, ошибок: {fail}")
 
 # ====================== ЗАПУСК ========================
 async def main():
