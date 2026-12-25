@@ -790,7 +790,7 @@ async def poll_handler(message: Message):
 # ---------- АДМИН ----------
 @dp.message(Command("admin"))
 async def admin_handler(message: Message):
-    if ADMIN_ID == 0 or message.from_user.id != ADMIN_ID: @TsukiTor
+    if ADMIN_ID == 0 or message.from_user.id != ADMIN_ID: 8626245869
         return
     total_users = len(data["users"])
     total_coins = sum(u.get("coins", 0) for u in data["users"].values())
